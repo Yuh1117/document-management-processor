@@ -131,3 +131,11 @@ def test_falls_back_to_pipeline_without_tools():
     assert ("token", {"text": "10M."}) in out
     assert out[-1][1]["model"] == "openai/m"
     assert out[-1][0] == "done" and out[-1][1]["usage"]["llm_calls"] == 2
+
+
+def test_reminds_the_model_of_the_interface_language():
+    for lang, reminder in (("en", "in English"), ("vi", "bằng tiếng Việt")):
+        client = ScriptedClient([ChatTurn(content="ok")])
+        list(make_service([]).answer_with_tools(client, "m", "rag là gì", [], lang, ctx()))
+        user_turn = client.calls[0]["messages"][-1]["content"]
+        assert user_turn.startswith("rag là gì") and reminder in user_turn

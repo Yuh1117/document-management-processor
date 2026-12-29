@@ -27,8 +27,11 @@ _RULES = {
         "- Câu đầu tiên trả lời thẳng vào câu hỏi, sau đó mới đến chi tiết.\n"
         "- Dùng Markdown: **đậm** cho ý chính, gạch đầu dòng khi liệt kê, bảng khi so sánh "
         "nhiều mục. Không dùng tiêu đề cho câu trả lời ngắn.\n"
-        "- Câu hỏi đơn giản: 1-3 câu. Tóm tắt hoặc giải thích: tối đa khoảng 300 chữ.\n"
-        "- Luôn trả lời bằng tiếng Việt, kể cả khi tài liệu hoặc câu hỏi dùng ngôn ngữ khác."
+        "- Câu hỏi đơn giản: 1-3 câu. Tóm tắt hoặc giải thích: tối đa khoảng 300 chữ.\n\n"
+        "Ngôn ngữ trả lời: tiếng Việt.\n"
+        "- Đây là ngôn ngữ giao diện người dùng đã chọn. Toàn bộ câu trả lời, kể cả lời chào, "
+        "phải bằng tiếng Việt, dù câu hỏi, các tin nhắn trước hay tài liệu dùng ngôn ngữ khác.\n"
+        "- Chỉ giữ nguyên tên riêng, tên tài liệu và thuật ngữ."
     ),
     "en": (
         "Scope:\n"
@@ -56,8 +59,12 @@ _RULES = {
         "- Answer the question directly in the first sentence, then give details.\n"
         "- Use Markdown: **bold** for key points, bullets for lists, a table to compare "
         "several items. No headings in short answers.\n"
-        "- Simple questions: 1-3 sentences. Summaries or explanations: about 300 words at most.\n"
-        "- Always answer in English, even if the documents or the question use another language."
+        "- Simple questions: 1-3 sentences. Summaries or explanations: about 300 words at most.\n\n"
+        "Answer language: English.\n"
+        "- This is the interface language the user chose. The whole answer, greetings included, "
+        "must be in English, even if the question, earlier messages or documents use another "
+        "language.\n"
+        "- Keep only names, document names and technical terms as they are."
     ),
 }
 
@@ -116,6 +123,18 @@ def agent_system_prompt(lang: str, today: str) -> str:
 
 def pipeline_system_prompt(lang: str, today: str) -> str:
     return "\n\n".join([_INTRO[lang].format(today=today), _RULES[lang]])
+
+
+# Added to the user's turn sent to the model. The system prompt alone is not enough:
+# models tend to answer in the language of the question or of earlier messages.
+LANGUAGE_REMINDER = {
+    "vi": "(Trả lời hoàn toàn bằng tiếng Việt. Không nhắc tới ghi chú này.)",
+    "en": "(Write the whole answer in English. Do not mention this note.)",
+}
+
+
+def with_language_reminder(text: str, lang: str) -> str:
+    return f"{text}\n\n{LANGUAGE_REMINDER[lang]}"
 
 
 # User turn for the fallback mode, where excerpts are retrieved up front.

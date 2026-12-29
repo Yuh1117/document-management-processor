@@ -44,6 +44,7 @@ from app.rag.prompts import (
     SOURCE_LABEL,
     agent_system_prompt,
     pipeline_system_prompt,
+    with_language_reminder,
 )
 from app.rag.schemas import HistoryMessage
 from app.rag.tools import (
@@ -145,7 +146,7 @@ class RagService:
         messages: list[Message] = [
             {"role": "system", "content": agent_system_prompt(lang, date.today().isoformat())},
             *past,
-            {"role": "user", "content": question},
+            {"role": "user", "content": with_language_reminder(question, lang)},
         ]
         yield sse("status", {"stage": "thinking"})
 
@@ -217,7 +218,12 @@ class RagService:
         messages: list[Message] = [
             {"role": "system", "content": pipeline_system_prompt(lang, date.today().isoformat())},
             *past,
-            {"role": "user", "content": CONTEXT_MESSAGE[lang].format(context=context, question=question)},
+            {
+                "role": "user",
+                "content": with_language_reminder(
+                    CONTEXT_MESSAGE[lang].format(context=context, question=question), lang
+                ),
+            },
         ]
         yield sse("status", {"stage": "answering"})
         for part in client.chat_stream(model, messages, None, RAG_TEMPERATURE):
