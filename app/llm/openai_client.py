@@ -8,6 +8,7 @@ from openai import BadRequestError, NotFoundError, OpenAI
 from app.core.config import OPENAI_API_KEY, OPENAI_BASE_URL
 from app.llm.base import (
     ChatTurn,
+    Completion,
     LLMClient,
     Message,
     ToolCall,
@@ -36,6 +37,17 @@ def parse_arguments(raw: str | None, name: str) -> dict[str, Any]:
         logger.warning("Tool %s sent invalid JSON arguments", name)
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def completion_usage(usage: Any) -> Usage:
+    """Token counts of one Chat Completions call (zeros when not reported)."""
+    details = getattr(usage, "prompt_tokens_details", None)
+    return Usage(
+        input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+        output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+        cached_tokens=getattr(details, "cached_tokens", 0) or 0,
+        llm_calls=1,
+    )
 
 
 class OpenAIClient(LLMClient):
@@ -86,9 +98,11 @@ class OpenAIClient(LLMClient):
 
     def generate(
         self, model: str, prompt: str, temperature: float | None = None
-    ) -> str:
+    ) -> Completion:
         response = self.request(model, prompt, temperature, stream=False)
-        return response.choices[0].message.content or ""
+        return Completion(
+            response.choices[0].message.content or "", completion_usage(response.usage)
+        )
 
     def stream(
         self, model: str, prompt: str, temperature: float | None = None
@@ -301,11 +315,7 @@ class OpenAIClient(LLMClient):
         try:
             for chunk in response:
                 if chunk.usage:
-                    u = chunk.usage
-                    turn.usage.input_tokens = u.prompt_tokens or 0
-                    turn.usage.output_tokens = u.completion_tokens or 0
-                    details = getattr(u, "prompt_tokens_details", None)
-                    turn.usage.cached_tokens = getattr(details, "cached_tokens", 0) or 0
+                    turn.usage = completion_usage(chunk.usage)
                 if not chunk.choices:
                     continue
                 delta = chunk.choices[0].delta

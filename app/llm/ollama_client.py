@@ -6,6 +6,7 @@ import ollama
 from app.core.config import OLLAMA_HOST
 from app.llm.base import (
     ChatTurn,
+    Completion,
     LLMClient,
     Message,
     ToolCall,
@@ -44,13 +45,29 @@ class OllamaClient(LLMClient):
 
     def generate(
         self, model: str, prompt: str, temperature: float | None = None
-    ) -> str:
-        return "".join(self.stream(model, prompt, temperature))
+    ) -> Completion:
+        usage = Usage(llm_calls=1)
+        text: list[str] = []
+        for part in self.generate_parts(model, prompt, temperature):
+            if isinstance(part, Usage):
+                usage = part
+            else:
+                text.append(part)
+        return Completion("".join(text), usage)
 
     def stream(
         self, model: str, prompt: str, temperature: float | None = None
     ) -> Iterator[str]:
-        def start() -> Iterator[str]:
+        for part in self.generate_parts(model, prompt, temperature):
+            if isinstance(part, str):
+                yield part
+
+    def generate_parts(
+        self, model: str, prompt: str, temperature: float | None
+    ) -> Iterator[str | Usage]:
+        """Yield the text pieces, then the token usage of the call."""
+
+        def start() -> Iterator[str | Usage]:
             generation = self.client.generate(
                 model=model,
                 prompt=prompt,
@@ -62,6 +79,12 @@ class OllamaClient(LLMClient):
                 for part in generation:
                     if part.response:
                         yield part.response
+                    if part.done:
+                        yield Usage(
+                            input_tokens=part.prompt_eval_count or 0,
+                            output_tokens=part.eval_count or 0,
+                            llm_calls=1,
+                        )
             finally:
                 close_quietly(generation)
 

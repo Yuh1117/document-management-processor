@@ -1,10 +1,10 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.core.constants import DEFAULT_LANG
 from app.indexing.chunking import chunk_text
-from app.llm.base import LLMClient
+from app.llm.base import Completion, LLMClient, Usage
 from app.llm.constants import LLM_PROVIDER_OLLAMA, LLM_PROVIDER_OPENAI
 from app.llm.factory import get_client
 from app.summarize.cleaning import clean_text
@@ -43,7 +43,8 @@ class SummaryResult:
     cleaned_chars: int
     num_chunks: int = 1
     used_chunks: int = 1
-    llm_calls: int = 1
+    # Tokens of every call made for this summary.
+    usage: Usage = field(default_factory=Usage)
 
 
 def generate_summary(
@@ -55,7 +56,9 @@ def generate_summary(
 
     if len(cleaned) <= budget:
         summary = summarize_once(client, model, cleaned, language)
-        return SummaryResult(summary, STRATEGY_SINGLE, len(text), len(cleaned))
+        return SummaryResult(
+            summary.text, STRATEGY_SINGLE, len(text), len(cleaned), usage=summary.usage
+        )
 
     chunks = chunk_text(cleaned, size=SUMMARY_CHUNK_WORDS, overlap=0)
     strategy = LONG_DOCUMENT_STRATEGY.get(provider, STRATEGY_SELECT)
@@ -67,25 +70,39 @@ def generate_summary(
     )
 
     if strategy == STRATEGY_MAP_REDUCE:
-        summary, calls = map_reduce(client, model, chunks, language)
+        summary = map_reduce(client, model, chunks, language)
         return SummaryResult(
-            summary, strategy, len(text), len(cleaned), len(chunks), len(chunks), calls
+            summary.text,
+            strategy,
+            len(text),
+            len(cleaned),
+            len(chunks),
+            len(chunks),
+            summary.usage,
         )
 
     summary, used = summarize_excerpts(client, model, chunks, language)
-    return SummaryResult(summary, strategy, len(text), len(cleaned), len(chunks), used)
+    return SummaryResult(
+        summary.text,
+        strategy,
+        len(text),
+        len(cleaned),
+        len(chunks),
+        used,
+        summary.usage,
+    )
 
 
 def summarize_once(
     client: LLMClient, model: str, text: str, language: str, note: str = ""
-) -> str:
+) -> Completion:
     template = pick(SUMMARY_PROMPTS, language, DEFAULT_LANG)
     return client.generate(model, note + template.format(text=text))
 
 
 def summarize_excerpts(
     client: LLMClient, model: str, chunks: list[str], language: str
-) -> tuple[str, int]:
+) -> tuple[Completion, int]:
     # Imported lazily: loading the embedding model is only needed here.
     from app.embedding.service import embedding_service
 
@@ -115,30 +132,36 @@ def group_chunks(chunks: list[str], max_chars: int) -> list[str]:
 
 def map_reduce(
     client: LLMClient, model: str, chunks: list[str], language: str
-) -> tuple[str, int]:
+) -> Completion:
     parts = group_chunks(chunks, client.max_input_chars)
     template = pick(PART_PROMPTS, language, DEFAULT_LANG)
 
-    def summarize_part(item: tuple[int, str]) -> str:
+    def summarize_part(item: tuple[int, str]) -> Completion:
         index, part = item
         prompt = template.format(index=index, total=len(parts), text=part)
         return client.generate(model, prompt)
 
     with ThreadPoolExecutor(max_workers=SUMMARY_MAP_WORKERS) as pool:
         partials = list(pool.map(summarize_part, enumerate(parts, start=1)))
-    calls = len(parts)
 
-    combined = "\n\n".join(partials)
+    usage = Usage()
+    for partial in partials:
+        usage.add(partial.usage)
+
+    combined = "\n\n".join(p.text for p in partials)
     if len(combined) > client.max_input_chars and len(parts) > 1:
         # Still too long: reduce the partial summaries once more.
-        summary, extra = map_reduce(
+        summary = map_reduce(
             client,
             model,
             chunk_text(combined, size=SUMMARY_CHUNK_WORDS, overlap=0),
             language,
         )
-        return summary, calls + extra
+        usage.add(summary.usage)
+        return Completion(summary.text, usage)
 
     note = pick(COMBINE_NOTE, language, DEFAULT_LANG)
     combined = combined[: client.max_input_chars]
-    return summarize_once(client, model, combined, language, note), calls + 1
+    summary = summarize_once(client, model, combined, language, note)
+    usage.add(summary.usage)
+    return Completion(summary.text, usage)
