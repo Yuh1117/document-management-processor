@@ -2,13 +2,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.llm.schemas import ModelRef
+
 
 class HistoryMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str
 
 
-class RagRequest(BaseModel):
+class RagRequest(ModelRef):
     question: str
     owner_id: str
     language: str = Field(default="vi", description="Answer language code: vi, en")

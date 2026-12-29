@@ -2,7 +2,7 @@ import copy
 import json
 import logging
 from datetime import date
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Any
 
 import numpy as np
@@ -11,8 +11,8 @@ from app.core.constants import DEFAULT_LANG
 from app.core.es import es_client
 from app.embedding.service import EmbeddingService, embedding_service
 from app.llm.base import ChatTurn, LLMClient, Message, ToolCall, ToolsNotSupportedError
-from app.llm.constants import LLM_PROVIDER_OLLAMA
 from app.llm.factory import get_client
+from app.llm.models import model_label
 from app.rag.constants import (
     RAG_FULL_TEXT_QUERY_FILE,
     RAG_HISTORY_INPUT_SHARE,
@@ -59,7 +59,6 @@ from app.search.rrf import RRFMerger
 from app.search.schemas import SearchMode
 from app.search.service import SearchService
 from app.search.types import SearchCandidate
-from app.summarize.service import summarize_service
 
 logger = logging.getLogger(__name__)
 
@@ -69,15 +68,8 @@ def sse(event: str, data: dict[str, Any]) -> str:
 
 
 class RagService:
-    def __init__(
-        self,
-        embedding: EmbeddingService,
-        model_name: Callable[[], str | None],
-        provider: Callable[[], str | None],
-    ) -> None:
+    def __init__(self, embedding: EmbeddingService) -> None:
         self.embedding = embedding
-        self.model_name = model_name
-        self.provider = provider
         self.full_text_template = self.load_template(
             SearchMode.FULL_TEXT, RAG_FULL_TEXT_QUERY_FILE
         )
@@ -97,6 +89,8 @@ class RagService:
         question: str,
         owner_id: str,
         language: str,
+        provider: str,
+        model: str,
         exclude_document_ids: list[str] | None = None,
         history: list[HistoryMessage] | None = None,
     ) -> Iterator[str]:
@@ -111,11 +105,6 @@ class RagService:
             yield sse("error", {"message": EMPTY_QUESTION[lang]})
             return
 
-        model = self.model_name()
-        provider = self.provider()
-        if not model:
-            yield sse("error", {"message": "No LLM model loaded from MLflow"})
-            return
         try:
             client = get_client(provider)
         except Exception as e:
@@ -141,8 +130,7 @@ class RagService:
             yield sse("error", {"message": f"LLM error: {e}"})
             return
 
-        label = model if provider == LLM_PROVIDER_OLLAMA else f"{provider}/{model}"
-        yield sse("done", {"model": label, "usage": ctx.usage.as_dict()})
+        yield sse("done", {"model": model_label(provider, model), "usage": ctx.usage.as_dict()})
 
     def answer_with_tools(
         self,
@@ -423,8 +411,4 @@ class RagService:
         return (matrix @ query) / (matrix_norms * query_norm)
 
 
-rag_service = RagService(
-    embedding_service,
-    model_name=lambda: summarize_service.model_name,
-    provider=lambda: summarize_service.provider,
-)
+rag_service = RagService(embedding_service)

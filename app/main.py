@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from app.api.routes import indexing, rag, search, summarize
+from app.api.routes import indexing, models, rag, search, summarize
 from app.indexing.bootstrap import IndexBootstrap
 
 logging.basicConfig(
@@ -24,4 +24,5 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(search.router)
 app.include_router(rag.router)
 app.include_router(summarize.router)
+app.include_router(models.router)
 app.include_router(indexing.router)

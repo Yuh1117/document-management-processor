@@ -14,7 +14,7 @@ A Python/FastAPI that handles document processing, OCR, semantic search, and AI-
 - [API endpoints](#api-endpoints)
 - [Worker (async processing)](#worker-async-processing)
 - [Observability](#observability)
-- [MLflow model registration](#mlflow-model-registration)
+- [Model selection](#model-selection)
 
 ## Overview
 
@@ -53,10 +53,8 @@ app/
   search/        query builder, response parser, RRF merge, search service, query templates
   llm/           Ollama and OpenAI clients (text, streaming chat, tool calling), retries
   rag/           retrieval, passages, prompts, document tools, RAG streaming service
-  summarize/     cleaning, chunk selection, prompts, pipeline, MLflow model, service
+  summarize/     cleaning, chunk selection, prompts, pipeline, service
   worker/        RabbitMQ consumer: message, status publisher, processor (`python -m app.worker`)
-scripts/
-  register_model.py   register a summarizer version in MLflow
 ```
 
 ## Features
@@ -65,7 +63,7 @@ scripts/
 - Document chunking and embedding generation (Sentence Transformers)
 - Redis-backed query embedding cache, with graceful degradation when Redis is unavailable
 - Elasticsearch indexing with full-text, semantic, and hybrid search modes
-- AI-powered document summarization with a local LLM via Ollama, with prompts and model versions tracked in MLflow
+- AI-powered document summarization with OpenAI or a local LLM via Ollama; the backend chooses the model per request
 - Document question answering (RAG) with conversation context and tool calling (search, find by name, read a document), streamed as Server-Sent Events with token usage
 - Async document processing via RabbitMQ consumer worker
 - Prometheus metrics exported from the worker
@@ -93,7 +91,6 @@ Extraction is dispatched by MIME type (`app/extraction/constants.py`):
 - OpenCV headless (image quality validation)
 - Sentence Transformers (embeddings)
 - Ollama Python client (local LLM summarization)
-- MLflow (prompt/model registry and experiment tracking)
 - prometheus-client (worker metrics)
 - Cloudflare R2 via boto3's S3-compatible client for document file retrieval
 
@@ -102,7 +99,6 @@ Extraction is dispatched by MIME type (`app/extraction/constants.py`):
 - Python 3.11+
 - Running Elasticsearch instance
 - Running RabbitMQ instance
-- Running MLflow tracking server with a registered summarization model
 - Cloudflare R2 bucket (or S3-compatible storage) with document files
 - Ollama server with at least one pulled model (e.g. `ollama pull qwen2.5:3b`)
 - (Optional) Redis — the embedding cache degrades gracefully without it
@@ -177,8 +173,7 @@ caller and supplies it automatically.
 | -------- | ----------------- | --------------------------------------------- |
 | `POST`   | `/search`         | Full-text / semantic / hybrid document search |
 | `POST`   | `/summarize`      | Generate AI summary for a document            |
-| `POST`   | `/models/reload`  | Reload the summarization model from MLflow    |
-| `GET`    | `/models`         | List available summarization models           |
+| `POST`   | `/models/check`   | Check that a provider offers a model          |
 | `DELETE` | `/index/{doc_id}` | Delete all indexed chunks for a document      |
 
 API docs are available at `http://localhost:8000/docs` when the server is running.
@@ -214,14 +209,14 @@ compose profile. The FastAPI server does not export metrics — only the worker 
 ## Question answering (RAG)
 
 `POST /rag/ask` answers a question from one owner's documents and streams the result as
-Server-Sent Events. Body: `{"question", "owner_id", "language", "exclude_document_ids", "history"}`,
+Server-Sent Events. Body: `{"question", "owner_id", "language", "provider", "model_name", "exclude_document_ids", "history"}`,
 where `history` is the earlier messages of the conversation (`{"role", "content"}`, oldest first).
 
 Events: `status` (what the assistant is doing: thinking, searching, reading a document),
 `sources` (numbered passages with document id, name and snippet), `token` (answer text
 pieces), `done` (model name and token usage) and `error`.
 
-How it works: the active summarizer model answers with tools it calls itself:
+How it works: the requested model answers with tools it calls itself:
 `search_documents` (hybrid retrieval), `find_documents` (by file name) and
 `read_document` (the start of one whole document). Every tool is scoped to `owner_id`
 and skips `exclude_document_ids` (e.g. trashed documents). The number of rounds and tool
@@ -257,30 +252,15 @@ and re-processing every document:
    re-check the similarity thresholds (`RAG_MIN_COSINE`, `SEARCH_MIN_COSINE`):
    cosine scores are distributed differently from model to model.
 
-## MLflow model registration
+## Model selection
 
-Summarization prompts and model versions are tracked in MLflow. The summarizer
-resolves its model through the `champion` alias
-(`models:/$MLFLOW_REGISTERED_MODEL_NAME@champion`), so a registered version
-carrying that alias must exist before `/summarize` will work.
+This service does not store which model to use. The backend keeps the list of models and the
+one assigned to each feature (admin page `/admin/ai-models`), and sends `provider` (`openai`
+or `ollama`) and `model_name` with every `/summarize` and `/rag/ask` request, so summaries and
+answers can use different models and a change needs no restart.
 
-`--provider` (`openai` or `ollama`) and `--model` are both required. From the backend
-repository:
-
-```bash
-docker compose --profile tools run --rm register --provider openai --model gpt-4o-mini
-docker compose --profile tools run --rm register --provider ollama --model qwen2.5:3b
-```
-
-The script checks that the model exists before registering it: for Ollama it must
-already be pulled (`docker exec dms-ollama ollama pull qwen2.5:3b`); for OpenAI,
-`OPENAI_API_KEY` (and optionally `OPENAI_BASE_URL` for an OpenAI-compatible endpoint)
-must be set in `.env` and the model must be available to that key.
-
-Only the provider and model name are stored in MLflow; the API key is read from the
-environment of the processor at runtime. Once the new version holds the `champion`
-alias, call `POST /models/reload`: both summarization and RAG answering switch to it.
-Note that document text and RAG context are then sent to the OpenAI API.
-
-`POST /models/reload` makes a running server pick up a newly promoted version
-without a restart.
+`POST /models/check` with `{"provider", "model_name"}` returns `{"available", "detail"}`; the
+backend calls it before adding a model. An Ollama model must already be pulled
+(`ollama pull qwen2.5:3b`). For OpenAI, `OPENAI_API_KEY` (and optionally `OPENAI_BASE_URL`
+for an OpenAI-compatible endpoint) must be set in `.env` and the model must be available to
+that key. Document text and RAG context are then sent to the OpenAI API.

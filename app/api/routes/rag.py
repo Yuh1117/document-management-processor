@@ -15,6 +15,8 @@ def ask(req: RagRequest, rag: RagService = Depends(get_rag_service)):
             req.question,
             req.owner_id,
             req.language,
+            req.provider,
+            req.model_name,
             req.exclude_document_ids,
             req.history,
         ),

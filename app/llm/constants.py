@@ -8,6 +8,9 @@ OLLAMA_KEEP_ALIVE = "30m"
 LLM_PROVIDER_OLLAMA = "ollama"
 LLM_PROVIDER_OPENAI = "openai"
 
+# Checking that a model exists before an admin can add it.
+MODEL_CHECK_TIMEOUT = 15.0
+
 OPENAI_TIMEOUT = 120.0
 OPENAI_MAX_INPUT_CHARS = 60000
 OPENAI_MAX_OUTPUT_TOKENS = 1024

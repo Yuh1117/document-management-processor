@@ -116,8 +116,6 @@ def test_falls_back_to_pipeline_without_tools():
         tools_supported=False,
     )
     service = make_service(passages)
-    service.model_name = lambda: "m"
-    service.provider = lambda: "ollama"
 
     import app.rag.service as module
 
@@ -125,10 +123,11 @@ def test_falls_back_to_pipeline_without_tools():
     module.get_client = lambda provider: client
     try:
         history = [HistoryMessage(role="user", content="plan?"), HistoryMessage(role="assistant", content="...")]
-        out = events(service.stream("how much?", "u1", "en", [], history))
+        out = events(service.stream("how much?", "u1", "en", "openai", "m", [], history))
     finally:
         module.get_client = original
 
     assert ("status", {"stage": "searching", "query": "budget of plan"}) in out
     assert ("token", {"text": "10M."}) in out
+    assert out[-1][1]["model"] == "openai/m"
     assert out[-1][0] == "done" and out[-1][1]["usage"]["llm_calls"] == 2
