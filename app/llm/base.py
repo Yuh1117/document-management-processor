@@ -46,6 +46,14 @@ class Usage:
 
 
 @dataclass
+class Completion:
+    """The full reply to a plain prompt, with the tokens it used."""
+
+    text: str
+    usage: Usage = field(default_factory=Usage)
+
+
+@dataclass
 class ChatTurn:
     """What one chat call produced once the stream has finished."""
 
@@ -76,7 +84,7 @@ class LLMClient(ABC):
     @abstractmethod
     def generate(
         self, model: str, prompt: str, temperature: float | None = None
-    ) -> str:
+    ) -> Completion:
         """Return the full completion for the prompt."""
 
     @abstractmethod

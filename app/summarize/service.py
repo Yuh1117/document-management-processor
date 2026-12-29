@@ -29,6 +29,7 @@ class SummarizeService:
             "summary_text": result.summary_text,
             "model_name": model_label(provider, model),
             "prompt_version": SUMMARY_PROMPT_VERSION,
+            "usage": result.usage.as_dict(),
         }
 
 
